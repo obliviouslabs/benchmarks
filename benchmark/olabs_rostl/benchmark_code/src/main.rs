@@ -140,7 +140,7 @@ fn benchmark_umap<VT: Default + Ord + Cmov + Pod + std::fmt::Debug + Send>(n: us
 }
 
 
-fn benchmark_sharded_umap<VT: Default + Ord + Cmov + Pod + std::fmt::Debug + Send, const B: usize, const QUERIES_PER_BATCH: usize>(n: usize) -> i32{
+fn benchmark_sharded_umap<VT: Default + Ord + Cmov + Pod + std::fmt::Debug + Send, const QUERIES_PER_BATCH: usize>(n: usize) -> i32{
   const READ_SAMPLES :usize = 1_000_000;
   // const READ_SAMPLES :usize = 100_000;
 
@@ -161,9 +161,8 @@ fn benchmark_sharded_umap<VT: Default + Ord + Cmov + Pod + std::fmt::Debug + Sen
     keys[i] = i as u64;
   }
 
-  // let batch_size = umap.compute_safe_batch_size(QUERIES_PER_BATCH);
   for _ in 0..num_batches {
-    let _vals = black_box(umap.get_batch(black_box(&mut keys), B));
+    let _vals = black_box(umap.get_batch(black_box(&keys)));
   }
 
   let end_query_ns = current_time_ns();
@@ -233,32 +232,32 @@ fn main() {
   for i in 10..=28 {
     let val = 1 << i;
     let test_name = format!("benchmark_sharded_umap<u64,B448>(1<<{})", i);
-    run_test_forked(&test_name, &format!("N={val},B=350,batch_size=4096"), || {
-      benchmark_sharded_umap::<B448, 350, 4096>(val)
+    run_test_forked(&test_name, &format!("N={val},batch_size=4096"), || {
+      benchmark_sharded_umap::<B448, 4096>(val)
     });
   }
 
   for i in 10..=28 {
     let val = 1 << i;
     let test_name = format!("benchmark_sharded_umap<u64,B448>(1<<{})", i);
-    run_test_forked(&test_name, &format!("N={val},B=100,batch_size=1024"), || {
-      benchmark_sharded_umap::<B448, 100, 1024>(val)
+    run_test_forked(&test_name, &format!("N={val},batch_size=1024"), || {
+      benchmark_sharded_umap::<B448, 1024>(val)
     });
   }
 
   for i in 10..=28 {
     let val = 1 << i;
     let test_name = format!("benchmark_sharded_umap<u64,B448>(1<<{})", i);
-    run_test_forked(&test_name, &format!("N={val},B=600,batch_size=8192"), || {
-      benchmark_sharded_umap::<B448, 600, 8192>(val)
+    run_test_forked(&test_name, &format!("N={val},batch_size=8192"), || {
+      benchmark_sharded_umap::<B448, 8192>(val)
     });
   }
 
   for i in 10..=28 {
     let val = 1 << i;
     let test_name = format!("benchmark_sharded_umap<u64,B448>(1<<{})", i);
-    run_test_forked(&test_name, &format!("N={val},B=4800,batch_size=65536"), || {
-      benchmark_sharded_umap::<B448, 4800, 65536>(val)
+    run_test_forked(&test_name, &format!("N={val},batch_size=65536"), || {
+      benchmark_sharded_umap::<B448, 65536>(val)
     });
   }
 
@@ -266,32 +265,32 @@ fn main() {
   for i in 10..=28 {
     let val = 1 << i;
     let test_name = format!("benchmark_sharded_umap<u64,u64>(1<<{})", i);
-    run_test_forked(&test_name, &format!("N={val},B=350,batch_size=4096"), || {
-      benchmark_sharded_umap::<u64, 350, 4096>(val)
+    run_test_forked(&test_name, &format!("N={val},batch_size=4096"), || {
+      benchmark_sharded_umap::<u64, 4096>(val)
     });
   }
 
   for i in 10..=28 {
     let val = 1 << i;
     let test_name = format!("benchmark_sharded_umap<u64,u64>(1<<{})", i);
-    run_test_forked(&test_name, &format!("N={val},B=100,batch_size=1024"), || {
-      benchmark_sharded_umap::<u64, 100, 1024>(val)
+    run_test_forked(&test_name, &format!("N={val},batch_size=1024"), || {
+      benchmark_sharded_umap::<u64, 1024>(val)
     });
   }
 
   for i in 10..=28 {
     let val = 1 << i;
     let test_name = format!("benchmark_sharded_umap<u64,u64>(1<<{})", i);
-    run_test_forked(&test_name, &format!("N={val},B=600,batch_size=8192"), || {
-      benchmark_sharded_umap::<u64, 600, 8192>(val)
+    run_test_forked(&test_name, &format!("N={val},batch_size=8192"), || {
+      benchmark_sharded_umap::<u64, 8192>(val)
     });
   }
 
   for i in 10..=28 {
     let val = 1 << i;
     let test_name = format!("benchmark_sharded_umap<u64,u64>(1<<{})", i);
-    run_test_forked(&test_name, &format!("N={val},B=4800,batch_size=65536"), || {
-      benchmark_sharded_umap::<u64, 4800, 65536>(val)
+    run_test_forked(&test_name, &format!("N={val},batch_size=65536"), || {
+      benchmark_sharded_umap::<u64, 65536>(val)
     });
   }
 
@@ -300,8 +299,8 @@ fn main() {
   // for i in 10..=24 {
   //   let val = 1 << i;
   //   let test_name = format!("benchmark_sharded_umap<u64,B448>(1<<{})", i);
-  //   run_test_forked(&test_name, || {
-  //     benchmark_sharded_umap::<90, 1000>(val)
+  //   run_test_forked(&test_name, &format!("N={val},batch_size=1000"), || {
+  //     benchmark_sharded_umap::<B448, 1000>(val)
   //   });
   // }
 
@@ -309,8 +308,8 @@ fn main() {
   // for i in 10..=24 {
   //   let val = 1 << i;
   //   let test_name = format!("benchmark_sharded_umap<u64,B448>(1<<{})", i);
-  //   run_test_forked(&test_name, || {
-  //     benchmark_sharded_umap::<20, 100>(val)
+  //   run_test_forked(&test_name, &format!("N={val},batch_size=100"), || {
+  //     benchmark_sharded_umap::<B448, 100>(val)
   //   });
   // }
 
