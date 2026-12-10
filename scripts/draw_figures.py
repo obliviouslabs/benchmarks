@@ -10,6 +10,7 @@
 import pandas as pd
 from utils import get_percentile_factor, load_df, draw_figure
 from augment import augmentP
+from ramp_plots import draw_ramp_latency_throughput
 
 P = load_df()
 P = augmentP(P.copy())
@@ -366,4 +367,6 @@ for key_bytes, val_bytes in [(32,32), (8, 56)]:
     ylabel='Fraction of time spent in maintenance vs Batch Size',
     **common_args
   )
+
+draw_ramp_latency_throughput()
 

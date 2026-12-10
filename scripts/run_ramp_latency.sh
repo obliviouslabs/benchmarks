@@ -3,10 +3,11 @@ set -eu
 
 base_dir=$(git rev-parse --show-toplevel)
 # map_sizes="${RAMP_MAP_SIZES:-65536 131072 262144 524288 1048576 2097152 4194304 8388608 16777216 33554432 67108864 134217728}"
-# implementations="${RAMP_IMPLEMENTATIONS:-h2o2_oram olabs_oram olabs_oram_sharded olabs_rostl mc_oblivious signal_icelake signal_jasmine sonic}"
+# implementations="${RAMP_IMPLEMENTATIONS:-h2o2_oram olabs_oram olabs_oram_sharded olabs_rostl olabs_rostl_sharded mc_oblivious signal_icelake signal_jasmine sonic}"
 map_sizes="${RAMP_MAP_SIZES:-16777216}"
 # implementations="${RAMP_IMPLEMENTATIONS:-olabs_oram h2o2_oram signal_icelake signal_jasmine sonic}"
-implementations="${RAMP_IMPLEMENTATIONS:-olabs_oram h2o2_oram sonic signal_jasmine}"
+implementations="${RAMP_IMPLEMENTATIONS:-olabs_rostl olabs_rostl_sharded olabs_oram}"
+# implementations="${RAMP_IMPLEMENTATIONS:-olabs_oram h2o2_oram sonic signal_jasmine}"
 run_timestamp=$(date +%s)
 output_dir="${RAMP_OUTPUT_DIR:-${base_dir}/logs/ramp_latency_${run_timestamp}}"
 mkdir -p "$output_dir"
@@ -88,6 +89,16 @@ run_one()
             fi
             run_command cargo run --quiet --profile=maxperf --manifest-path "$manifest" \
                 --bin ramp_latency -- "$n" "$output"
+            ;;
+        olabs_rostl_sharded)
+            manifest="${base_dir}/build/olabs_rostl/Cargo.toml"
+            if [ ! -f "$manifest" ]; then
+                echo "Skipping ${implementation}: run benchmark/olabs_rostl/setup.sh first" >&2
+                skipped=$((skipped + 1))
+                return
+            fi
+            run_command cargo run --quiet --profile=maxperf --manifest-path "$manifest" \
+                --bin ramp_latency_sharded -- "$n" "$output"
             ;;
         mc_oblivious)
             manifest="${base_dir}/build/mc_oblivious/Cargo.toml"

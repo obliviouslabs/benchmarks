@@ -165,30 +165,48 @@ def generate_tables(data, source_files):
   # Load-balancer cost is measured separately. Match its exact payload and shard
   # configuration; do not reuse an unrelated 8B-value measurement for every map.
   lb = data.loc[data["benchmark_type"] == "LOADBALANCE"]
-  lb_olabs = lb.loc[lb["implementation"] == "olabs_oram"]
-  if not lb_olabs.empty:
-    join_columns = ["Key_bytes", "Value_bytes", "Shards", "Batch_size"]
+  join_columns = ["Key_bytes", "Value_bytes", "Shards", "Batch_size"]
+  cost_frames = []
+  for umap_impl, lb_impl in [
+    ("olabs_oram_sharded", "olabs_oram"),
+    ("olabs_rostl_sharded", "olabs_rostl"),
+  ]:
+    lb_subset = lb.loc[lb["implementation"] == lb_impl]
+    umap_subset = batched.loc[batched["implementation"] == umap_impl]
+    if lb_subset.empty or umap_subset.empty:
+      continue
     # Batch_size is absent in LOADBALANCE reports, but exists as a nullable
     # column in the combined frame. Drop it before renaming B.
-    lb_costs = lb_olabs.drop(columns="Batch_size").rename(
+    lb_costs = lb_subset.drop(columns="Batch_size").rename(
       columns={"B": "Batch_size", "Latency_us": "LB_latency_us"})
-    cost = batched.loc[batched["implementation"] == "olabs_oram_sharded"].merge(
+    merged = umap_subset.merge(
       lb_costs[join_columns + ["LB_latency_us"]], on=join_columns,
       how="left", validate="many_to_one")
-    if not cost.empty:
-      total = cost["Get_burst_latency_us"] + cost["Get_writeback_latency_us"]
-      cost["Load_balance_percent"] = 100 * cost["LB_latency_us"] / total.where(total > 0)
-      HEADER("Unordered Map - Query Cost Breakdown")
-      NOTES("Estimated load-balancing share (%): separately measured matching-payload "
-            "load-balancer latency divided by the map's burst + writeback latency.\n")
-      for (key_bytes, value_bytes), payload in payload_groups(cost):
-        for implementation, group in payload.groupby(README_IMPLEMENTATION, sort=True):
-          group = group.sort_values("Batch_size").copy()
-          group["Batch"] = group["Batch_size"].map(lambda value: f"B={format_batch_size(value)}")
-          NOTES(f"<details>\n<summary>{implementation}: "
-                f"{payload_title(key_bytes, value_bytes)}</summary>\n")
-          draw_readme_table(group, "N", "Load_balance_percent", columns="Batch", highlight=0)
-          NOTES("</details>\n")
+    if merged["LB_latency_us"].notna().any():
+      if ("Get_burst_latency_us" in merged
+          and "Get_writeback_latency_us" in merged
+          and merged["Get_burst_latency_us"].notna().all()
+          and merged["Get_writeback_latency_us"].notna().all()):
+        total = merged["Get_burst_latency_us"] + merged["Get_writeback_latency_us"]
+      else:
+        total = merged["Get_latency_us"]
+      merged["Load_balance_percent"] = 100 * merged["LB_latency_us"] / total.where(total > 0)
+      cost_frames.append(merged)
+
+  if cost_frames:
+    cost = pd.concat(cost_frames, ignore_index=True)
+    HEADER("Unordered Map - Query Cost Breakdown")
+    NOTES("Estimated load-balancing share (%): separately measured matching-payload "
+          "load-balancer latency divided by the map's total batch latency "
+          "(burst + writeback when reported separately).\n")
+    for (key_bytes, value_bytes), payload in payload_groups(cost):
+      for implementation, group in payload.groupby(README_IMPLEMENTATION, sort=True):
+        group = group.sort_values("Batch_size").copy()
+        group["Batch"] = group["Batch_size"].map(lambda value: f"B={format_batch_size(value)}")
+        NOTES(f"<details>\n<summary>{implementation}: "
+              f"{payload_title(key_bytes, value_bytes)}</summary>\n")
+        draw_readme_table(group, "N", "Load_balance_percent", columns="Batch", highlight=0)
+        NOTES("</details>\n")
 
   HEADER("Load Balancer")
   for (key_bytes, value_bytes), group in payload_groups(lb):

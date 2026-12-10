@@ -53,6 +53,7 @@ pub struct Config {
     pub max_queries: u64,
     pub phase_queries: u64,
     pub calibration_queries: u64,
+    pub caller_max_batch_size: u64,
     pub overload_phases: u32,
     pub start_fraction: f64,
     pub step_fraction: f64,
@@ -62,6 +63,7 @@ pub struct Config {
     pub intermittent_batch_size: u64,
     pub intermittent_wait_multiplier: f64,
     pub workload: Workload,
+    pub check_output: bool,
     pub implementation: String,
     pub csv_path: PathBuf,
 }
@@ -111,6 +113,7 @@ impl Config {
             max_queries,
             phase_queries,
             calibration_queries: env_u64("RAMP_CALIBRATION_QUERIES", calibration_default).max(1),
+            caller_max_batch_size: 1,
             overload_phases: env_u64("RAMP_OVERLOAD_PHASES", 2).max(1) as u32,
             start_fraction,
             step_fraction,
@@ -123,9 +126,16 @@ impl Config {
                 3.0,
             ),
             workload,
+            check_output: false,
             implementation: implementation.into(),
             csv_path: csv_path.into(),
         }
+    }
+
+    #[allow(dead_code)]
+    pub fn enable_batching(&mut self, default_max_batch_size: u64) {
+        let fallback = default_max_batch_size.max(1);
+        self.caller_max_batch_size = env_u64("RAMP_MAX_BATCH_SIZE", fallback).max(1);
     }
 }
 
@@ -186,11 +196,19 @@ impl Records {
         }
     }
 
-    unsafe fn write_responded(&self, index: usize, value: u64) {
+    unsafe fn write_responded_batch(
+        &self,
+        start_index: usize,
+        count: usize,
+        responded_ns: u64,
+        caller_batch_size: u64,
+    ) {
         // SAFETY: each response field is written once by the sole consumer.
         unsafe {
-            (*self.0.get())[index].responded_ns = value;
-            (*self.0.get())[index].caller_batch_size = 1;
+            for index in start_index..start_index + count {
+                (*self.0.get())[index].responded_ns = responded_ns;
+                (*self.0.get())[index].caller_batch_size = caller_batch_size;
+            }
         }
     }
 
@@ -216,6 +234,7 @@ struct Shared {
     responded: AtomicU64,
     service_ns: AtomicU64,
     producer_done: AtomicBool,
+    query_error: AtomicBool,
 }
 
 struct ProducerResult {
@@ -224,27 +243,66 @@ struct ProducerResult {
     stop_reason: &'static str,
 }
 
+#[allow(dead_code)]
+pub fn calibrate_batch<F>(
+    query_count: u64,
+    max_batch_size: u64,
+    lookup_batch: &mut F,
+) -> io::Result<f64>
+where
+    F: FnMut(u64, u64) -> io::Result<()>,
+{
+    if query_count == 0 || max_batch_size == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "calibration query_count and max_batch_size must be positive",
+        ));
+    }
+    // Warm the map once, then time an identical pass with the same batch boundaries.
+    let mut start = None;
+    for pass in 0..2 {
+        if pass == 1 {
+            start = Some(Instant::now());
+        }
+        let mut first_query_id = 0;
+        while first_query_id < query_count {
+            let count = (query_count - first_query_id).min(max_batch_size);
+            lookup_batch(first_query_id, count)?;
+            first_query_id += count;
+        }
+    }
+    let elapsed_ns = duration_ns(start.unwrap().elapsed()).max(1);
+    Ok(query_count as f64 * 1e9 / elapsed_ns as f64)
+}
+
+#[allow(dead_code)]
 pub fn calibrate<F>(query_count: u64, lookup: &mut F) -> f64
 where
     F: FnMut(u64),
 {
-    // Warm the map before using the same-sized second pass for calibration.
-    for query_id in 0..query_count {
-        lookup(query_id);
-    }
-    let start = Instant::now();
-    for query_id in 0..query_count {
-        lookup(query_id);
-    }
-    let elapsed_ns = duration_ns(start.elapsed()).max(1);
-    query_count as f64 * 1e9 / elapsed_ns as f64
+    calibrate_batch(query_count, 1, &mut |first_query_id, count| {
+        for offset in 0..count {
+            lookup(first_query_id + offset);
+        }
+        Ok(())
+    })
+    .expect("calibration query_count must be positive")
 }
 
-pub fn run<F>(config: &Config, calibration_qps: f64, mut lookup: F) -> io::Result<Summary>
+#[allow(dead_code)]
+pub fn run_batch<F>(
+    config: &Config,
+    calibration_qps: f64,
+    mut lookup_batch: F,
+) -> io::Result<Summary>
 where
-    F: FnMut(u64),
+    F: FnMut(u64, u64) -> io::Result<()>,
 {
-    if config.max_queries == 0 || !calibration_qps.is_finite() || calibration_qps <= 0.0 {
+    if config.max_queries == 0
+        || config.caller_max_batch_size == 0
+        || !calibration_qps.is_finite()
+        || calibration_qps <= 0.0
+    {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "invalid latency workload configuration or calibration throughput",
@@ -264,6 +322,7 @@ where
         responded: AtomicU64::new(0),
         service_ns: AtomicU64::new(0),
         producer_done: AtomicBool::new(false),
+        query_error: AtomicBool::new(false),
     });
 
     let producer_shared = Arc::clone(&shared);
@@ -273,26 +332,47 @@ where
 
     let mut query_id = 0_u64;
     let mut local_service_ns = 0_u64;
+    let mut caller_batches = 0_u64;
+    let mut maximum_caller_batch_size = 0_u64;
+    let mut lookup_err: Option<io::Error> = None;
     loop {
         let produced = shared.produced.load(Ordering::Acquire);
         if query_id < produced {
+            let batch_size = (produced - query_id).min(config.caller_max_batch_size);
             let service_start = Instant::now();
-            lookup(query_id);
+            let status = lookup_batch(query_id, batch_size);
             let response = Instant::now();
             local_service_ns = local_service_ns
                 .saturating_add(duration_ns(response.duration_since(service_start)));
             let responded_ns = duration_ns(response.duration_since(shared.start));
-            // SAFETY: query_id has been published by the producer; this is the
-            // sole consumer and sole writer of this record's response field.
+            // SAFETY: [query_id..query_id + batch_size) has been published by
+            // the producer; this is the sole consumer and sole writer of response fields.
             unsafe {
-                shared
-                    .records
-                    .write_responded(query_id as usize, responded_ns);
+                shared.records.write_responded_batch(
+                    query_id as usize,
+                    batch_size as usize,
+                    responded_ns,
+                    batch_size,
+                );
             }
-            query_id += 1;
+            query_id += batch_size;
+            caller_batches += 1;
+            if batch_size > maximum_caller_batch_size {
+                maximum_caller_batch_size = batch_size;
+            }
+
+            if let Err(err) = status {
+                shared.query_error.store(true, Ordering::Release);
+                shared.service_ns.store(local_service_ns, Ordering::Release);
+                shared.responded.store(query_id, Ordering::Release);
+                lookup_err = Some(err);
+                break;
+            }
             // Intermittent generators need the final response of each burst;
-            // other scalar workloads retain the lower-overhead periodic update.
-            if query_id & 63 == 0
+            // batched callers update after every batch; scalar workloads retain
+            // the lower-overhead periodic update.
+            if config.caller_max_batch_size > 1
+                || query_id & 63 == 0
                 || (matches!(config.workload, Workload::Intermittent) && query_id == produced)
             {
                 shared.service_ns.store(local_service_ns, Ordering::Release);
@@ -315,9 +395,35 @@ where
         .join()
         .map_err(|_| io::Error::other("ramp producer thread panicked"))?;
 
-    let summary = write_results(config, calibration_qps, &shared, producer_result)?;
+    if let Some(err) = lookup_err {
+        return Err(err);
+    }
+
+    let summary = write_results(
+        config,
+        calibration_qps,
+        &shared,
+        producer_result,
+        caller_batches,
+        maximum_caller_batch_size,
+    )?;
     print_summary(config, &summary);
     Ok(summary)
+}
+
+#[allow(dead_code)]
+pub fn run<F>(config: &Config, calibration_qps: f64, mut lookup: F) -> io::Result<Summary>
+where
+    F: FnMut(u64),
+{
+    let mut scalar_config = config.clone();
+    scalar_config.caller_max_batch_size = 1;
+    run_batch(&scalar_config, calibration_qps, |first_query_id, count| {
+        for offset in 0..count {
+            lookup(first_query_id + offset);
+        }
+        Ok(())
+    })
 }
 
 fn produce(shared: Arc<Shared>, config: Config, calibration_qps: f64) -> ProducerResult {
@@ -389,6 +495,10 @@ fn produce_ramp(shared: Arc<Shared>, config: Config, calibration_qps: f64) -> Pr
         scheduled_offset_ns += 1e9 / target_qps;
         let scheduled = shared.start + Duration::from_nanos(scheduled_offset_ns as u64);
         wait_until(scheduled);
+        if shared.query_error.load(Ordering::Acquire) {
+            stop_reason = "query_error";
+            break;
+        }
         let incoming_ns = duration_ns(Instant::now().duration_since(shared.start));
         // SAFETY: this is the sole producer, and it publishes this index with a
         // release-store only after the record has been initialized.
@@ -434,10 +544,15 @@ fn produce_constant(
         calibration_qps * config.constant_fraction
     };
 
+    let mut stop_reason = "max_queries";
     while query_id < config.max_queries {
         scheduled_offset_ns += 1e9 / target_qps;
         let scheduled = shared.start + Duration::from_nanos(scheduled_offset_ns as u64);
         wait_until(scheduled);
+        if shared.query_error.load(Ordering::Acquire) {
+            stop_reason = "query_error";
+            break;
+        }
         publish_one(&shared, query_id);
         query_id += 1;
     }
@@ -446,12 +561,13 @@ fn produce_constant(
     ProducerResult {
         queries: query_id,
         final_target_qps: target_qps,
-        stop_reason: "max_queries",
+        stop_reason,
     }
 }
 
 fn produce_intermittent(shared: Arc<Shared>, config: Config) -> ProducerResult {
     let mut query_id = 0_u64;
+    let mut stop_reason = "max_queries";
     wait_until(shared.start);
 
     while query_id < config.max_queries {
@@ -473,8 +589,14 @@ fn produce_intermittent(shared: Arc<Shared>, config: Config) -> ProducerResult {
         }
         shared.produced.store(burst_end, Ordering::Release);
 
-        while shared.responded.load(Ordering::Acquire) < burst_end {
+        while shared.responded.load(Ordering::Acquire) < burst_end
+            && !shared.query_error.load(Ordering::Acquire)
+        {
             spin_loop();
+        }
+        if shared.query_error.load(Ordering::Acquire) {
+            stop_reason = "query_error";
+            break;
         }
         query_id = burst_end;
         if query_id == config.max_queries {
@@ -491,7 +613,7 @@ fn produce_intermittent(shared: Arc<Shared>, config: Config) -> ProducerResult {
     ProducerResult {
         queries: query_id,
         final_target_qps: 0.0,
-        stop_reason: "max_queries",
+        stop_reason,
     }
 }
 
@@ -529,15 +651,21 @@ fn write_results(
     calibration_qps: f64,
     shared: &Shared,
     producer: ProducerResult,
+    caller_batches: u64,
+    maximum_caller_batch_size: u64,
 ) -> io::Result<Summary> {
     let count = producer.queries as usize;
     let mut summary = Summary {
         queries: producer.queries,
-        caller_batches: producer.queries,
-        maximum_caller_batch_size: if producer.queries == 0 { 0 } else { 1 },
+        caller_batches,
+        maximum_caller_batch_size,
         calibration_qps,
         final_target_qps: producer.final_target_qps,
-        average_caller_batch_size: if producer.queries == 0 { 0.0 } else { 1.0 },
+        average_caller_batch_size: if caller_batches == 0 {
+            0.0
+        } else {
+            producer.queries as f64 / caller_batches as f64
+        },
         stop_reason: producer.stop_reason,
         ..Summary::default()
     };
@@ -591,7 +719,7 @@ fn write_results(
         json_escape(&config.implementation)
     )?;
     writeln!(meta, "  \"workload\": \"{}\",", config.workload.as_str())?;
-    writeln!(meta, "  \"check_output\": false,")?;
+    writeln!(meta, "  \"check_output\": {},", config.check_output)?;
     writeln!(meta, "  \"map_size\": {},", config.map_size)?;
     writeln!(meta, "  \"queries\": {},", summary.queries)?;
     writeln!(meta, "  \"minimum_queries\": {},", config.min_queries)?;
@@ -631,7 +759,11 @@ fn write_results(
         "  \"intermittent_wait_multiplier\": {:.9},",
         config.intermittent_wait_multiplier
     )?;
-    writeln!(meta, "  \"caller_max_batch_size\": 1,")?;
+    writeln!(
+        meta,
+        "  \"caller_max_batch_size\": {},",
+        config.caller_max_batch_size
+    )?;
     writeln!(meta, "  \"caller_batches\": {},", summary.caller_batches)?;
     writeln!(
         meta,

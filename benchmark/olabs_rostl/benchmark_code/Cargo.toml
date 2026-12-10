@@ -12,6 +12,7 @@ crate-type = ["lib", "cdylib"]
 rostl-oram = { path = "./rostl/crates/oram" }
 rostl-datastructures = { path = "./rostl/crates/datastructures" }
 rostl-primitives = { path = "./rostl/crates/primitives" }
+rostl-sort = { path = "./rostl/crates/sort" }
 
 ahash = { version = "0.8.11" }
 bytemuck = { version = "1.21.0", features = ["derive"] }
