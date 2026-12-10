@@ -110,9 +110,3 @@ pub extern "C" fn explicit_cswap_2(a: &mut u16, b: &mut u16, cond: bool) {
 pub extern "C" fn explicit_cswap_1(a: &mut u8, b: &mut u8, cond: bool) {
   cswap(a, b, cond)
 }
-
-
-#[no_mangle]
-pub fn heap_tree_read_path(a: &mut HeapTree<Bucket<u64>>, b: PositionType, c: &mut [Block<u64>]) {
-  a.read_path(b, c);
-}

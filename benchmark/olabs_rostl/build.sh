@@ -33,5 +33,4 @@ cargo asm --profile=maxperf -p olabs_rostl_benchmark --lib explicit_cxchg_2 0
 cargo asm --profile=maxperf -p olabs_rostl_benchmark --lib explicit_cswap_2 0
 cargo asm --profile=maxperf -p olabs_rostl_benchmark --lib explicit_cxchg_1 0
 cargo asm --profile=maxperf -p olabs_rostl_benchmark --lib explicit_cswap_1 0
-cargo asm --profile=maxperf -p olabs_rostl_benchmark --lib heap_tree_read_path 0 
 
