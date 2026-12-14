@@ -1,0 +1,35 @@
+diff --git a/src/sonic_oram/src/sonic/oram/zingoram/state.hpp b/src/sonic_oram/src/sonic/oram/zingoram/state.hpp
+--- a/src/sonic_oram/src/sonic/oram/zingoram/state.hpp
++++ b/src/sonic_oram/src/sonic/oram/zingoram/state.hpp
+@@ -82,2 +82,3 @@
+   struct access_scratch {
++    sn::crypto::buffered_prng<> shuffle_prng{};
+     void configure(const geometry& shape, std::uint32_t bucket_real_size) {
+@@ -94,2 +95,3 @@
+   struct eviction_scratch {
++    sn::crypto::buffered_prng<> shuffle_prng{};
+     void configure(const geometry& shape, std::uint32_t bucket_real_size) {
+diff --git a/src/sonic_oram/src/sonic/oram/zingoram/access.hpp b/src/sonic_oram/src/sonic/oram/zingoram/access.hpp
+--- a/src/sonic_oram/src/sonic/oram/zingoram/access.hpp
++++ b/src/sonic_oram/src/sonic/oram/zingoram/access.hpp
+@@ -34,5 +34,5 @@
+   auto& storage = st.storage();
+   auto& uid_gen = st.uid_gen();
+-  auto& prng = st.prng();
++  auto& prng = scratch.shuffle_prng;
+   auto& geom = st.shape();
+   const auto& derived = st.derived();
+diff --git a/src/sonic_oram/src/sonic/oram/zingoram/eviction.hpp b/src/sonic_oram/src/sonic/oram/zingoram/eviction.hpp
+--- a/src/sonic_oram/src/sonic/oram/zingoram/eviction.hpp
++++ b/src/sonic_oram/src/sonic/oram/zingoram/eviction.hpp
+@@ -220,3 +220,2 @@
+   auto& uid_gen = st.uid_gen();
+-  auto& prng = st.prng();
+   auto& epochs = st.epoch_states();
+@@ -283,5 +282,5 @@
+               subpath_span.begin() + bucket_index * bucket_real_size, bucket_real_size
+           );
+-          bucket.rebuild(real_span, uid_gen, prng);
++          bucket.rebuild(real_span, uid_gen, ctx.shuffle_prng);
+           // publish bucket sync metadata after rebuild
+           epoch.publish_after_eviction_rebuild();

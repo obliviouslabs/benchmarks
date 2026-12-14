@@ -19,6 +19,9 @@ tar -xzf "$staging/artifact.tar.gz" --no-same-owner --strip-components=2 \
 rm "$staging/artifact.tar.gz"
 printf '%s\n' "$archive_sha256" > "$staging/SOURCE.sha256"
 
+# Bucket shuffles must not share mutable PRNG state across workers.
+patch -d "$staging/source" -p1 --forward --fuzz=0 < "$base_dir/benchmark/sonic/patches/worker_shuffle_prng.patch"
+
 cp -r "$base_dir/benchmark/sonic/benchmark_code" "$staging/source/benchmarks"
 cp "$base_dir/benchmark/common/common.h" "$base_dir/benchmark/common/ramp_latency.h" \
     "$staging/source/benchmarks/"

@@ -18,7 +18,7 @@ type Table = CuckooHashTable<U32, U32, U1024, McRng, PathORAMZ4>;
 type CuckooCreatorZ4 = CuckooHashTableCreator<U1024, McRng, ORAMCreatorZ4>;
 
 fn make_map(capacity: u64) -> Table {
-    CuckooCreatorZ4::create(capacity, 32, || McRng {})
+    CuckooCreatorZ4::create(capacity, 32, McRng::default)
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

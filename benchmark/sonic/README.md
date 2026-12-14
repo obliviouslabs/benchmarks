@@ -10,7 +10,7 @@ Setup downloads and checksum-verifies the [official artifact](https://zenodo.org
 - **NRORAM:** SONIC RingORAM (`zingoram`) with caller-managed leaf positions.
   Sequential accesses (`Ser`) or parallel accesses with 8, 16, or 32 threads
   (`Par8`, `Par16`, `Par32`). All configurations use eight eviction workers.
-- **OMAP:** PMCHAIN, combining an O2TH position map with SONIC. Uses eight workers
+- **OMAP:** PMCHAIN, combining an O2TH position map with SONIC. Uses 32 workers
   and batches of 1K, 4K, 8K, 64K, or 1M queries (powers of two, with batch size ≤ N).
 
 These sweeps use 8-byte keys/addresses and 8- or 56-byte values across a range of sizes.
@@ -34,13 +34,14 @@ PMCHAIN pads these to a fixed power-of-two capacity of at least 64, which must f
 (N ≥ 2048). Per-request latency includes queueing, padding, position-map processing,
 and eviction; CSV batch sizes count only real requests. Large N can make preloading slow.
 
-Upstream parallel bucket rebuilding shares a non-thread-safe PRNG (confirmed with
-ThreadSanitizer). This remains unpatched; treat parallel results as provisional.
+After verifying the archive, setup applies a [local patch](patches/worker_shuffle_prng.patch)
+for a race in parallel bucket rebuilding. Each access and eviction worker uses its own
+independently seeded SONIC PRNG for shuffles. Serial initialization is unchanged.
 
 ## Running
 
 Requires Linux, Clang with C++20 support, CMake, Ninja, OpenSSL development headers,
-curl, and uv. No SGX SDK, Docker, or MPI is needed.
+curl, GNU patch, and uv. No SGX SDK, Docker, or MPI is needed.
 
 ```sh
 sh scripts/setup.sh sonic

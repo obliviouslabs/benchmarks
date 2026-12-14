@@ -13,7 +13,7 @@ aligned-cmov = { path = "./mc-oblivious/aligned-cmov" }
 mc-oblivious-map = { path = "./mc-oblivious/mc-oblivious-map" }
 mc-oblivious-ram = { path = "./mc-oblivious/mc-oblivious-ram" }
 mc-oblivious-traits = { path = "./mc-oblivious/mc-oblivious-traits" }
-mc-rand = { version = "1" }
+mc-rand = "2"
 test-helper = { path = "./mc-oblivious/test-helper" }
 
 criterion = { version = "0.5", features = ["html_reports"] }
