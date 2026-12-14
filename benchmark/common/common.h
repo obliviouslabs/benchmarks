@@ -123,6 +123,75 @@ static inline uint64_t current_time_ns(void)
     return ((uint64_t)ts.tv_sec * 1000000000ULL) + (uint64_t)ts.tv_nsec;
 }
 
+// Compiler-only anti-elision barrier (equivalent to Rust std::hint::black_box):
+// emits zero CPU instructions, forces `var` to be materialized in memory so
+// writes into `var` are not dead-store-eliminated, and prevents reordering
+// memory operations across loop iterations.
+#define DO_NOT_OPTIMIZE(var) __asm__ volatile("" : : "m"(var) : "memory")
+
+typedef struct fastrng {
+    uint64_t s[4];
+#ifdef __cplusplus
+    using result_type = uint64_t;
+    static constexpr uint64_t min() { return 0; }
+    static constexpr uint64_t max() { return UINT64_MAX; }
+    inline uint64_t operator()();
+#endif
+} fastrng_t;
+
+static inline uint64_t fastrng_rotl(uint64_t x, int k)
+{
+    return (x << k) | (x >> (64 - k));
+}
+
+static inline uint64_t fastrng_mix64(uint64_t z)
+{
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+}
+
+static inline uint64_t fastrng_splitmix64(uint64_t *state)
+{
+    return fastrng_mix64(*state += 0x9e3779b97f4a7c15ULL);
+}
+
+static inline fastrng_t fastrng_seed(uint64_t seed)
+{
+    fastrng_t rng;
+    for (int i = 0; i < 4; ++i)
+        rng.s[i] = fastrng_splitmix64(&seed);
+    return rng;
+}
+
+static inline fastrng_t fastrng_init(void)
+{
+    uint64_t seed = 0;
+    if (syscall(SYS_getrandom, &seed, sizeof(seed), 0) != (ssize_t)sizeof(seed))
+        seed = current_time_ns() ^ ((uint64_t)getpid() << 32);
+    return fastrng_seed(seed);
+}
+
+static inline uint64_t fastrng_next(fastrng_t *rng)
+{
+    const uint64_t result = fastrng_rotl(rng->s[1] * 5, 7) * 9;
+    const uint64_t t = rng->s[1] << 17;
+    rng->s[2] ^= rng->s[0];
+    rng->s[3] ^= rng->s[1];
+    rng->s[1] ^= rng->s[2];
+    rng->s[0] ^= rng->s[3];
+    rng->s[2] ^= t;
+    rng->s[3] = fastrng_rotl(rng->s[3], 45);
+    return result;
+}
+
+#ifdef __cplusplus
+inline uint64_t fastrng::operator()()
+{
+    return fastrng_next(this);
+}
+#endif
+
 
 
 static uint64_t parseLine(char* line){

@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <exception>
-#include <random>
 #include <unordered_map>
 #include <vector>
 
@@ -67,16 +66,14 @@ Value<ValueBytes> payload(uint64_t key) {
 // std::hash<uint64_t> is often the identity: consecutive keys would then have
 // artificially few bucket collisions after reserve(N) at a load factor < 1.
 uint64_t permute_key(uint64_t key) {
-    key = (key ^ (key >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
-    key = (key ^ (key >> 27)) * UINT64_C(0x94d049bb133111eb);
-    return key ^ (key >> 31);
+    return fastrng_mix64(key);
 }
 
 template <size_t ValueBytes>
 struct Inputs {
     std::vector<uint64_t> keys;
     std::vector<Value<ValueBytes>> values;
-    std::mt19937_64 random{UINT64_C(0x123456789abcdef0)};
+    fastrng_t random = fastrng_seed(UINT64_C(0x123456789abcdef0));
     uint64_t expected_checksum = 0;
 
     Inputs(size_t n, bool map_keys) : keys(n), values(n) {
